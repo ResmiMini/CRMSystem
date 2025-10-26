@@ -1,68 +1,83 @@
 
-const User = require('../models/userModel');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const User = require('../models/user');
 
-// @desc    Get all users
-// @route   GET /api/users
-// @access  Private
-exports.getUsers = async (req, res, next) => {
-  try {
-    const users = await User.find().select('-password'); // Exclude password
-    res.status(200).json({ status: 'success', data: users });
-  } catch (err) {
-    next(err);
-  }
+// Generate JWT token
+const generateToken = (id) => {
+  return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '1d' });
 };
 
-// @desc    Get single user by ID
-// @route   GET /api/users/:id
-// @access  Private
-exports.getUserById = async (req, res, next) => {
-  try {
-    const user = await User.findById(req.params.id).select('-password');
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-    res.status(200).json({ status: 'success', data: user });
-  } catch (err) {
-    next(err);
-  }
-};
-
-// @desc    Update user details
-// @route   PATCH /api/users/:id
-// @access  Private
-exports.updateUser = async (req, res, next) => {
+// @desc    Register a new user
+// @route   POST /api/auth/register
+// @access  Public
+exports.registerUser = async (req, res, next) => {
   try {
     const { username, email, password } = req.body;
-    const updateData = { username, email };
 
-    if (password) {
-      const salt = await bcrypt.genSalt(10);
-      updateData.password = await bcrypt.hash(password, salt);
+    // Validate input
+    if (!username || !email || !password) {
+      return res.status(400).json({ message: 'All fields are required' });
     }
 
-    const updatedUser = await User.findByIdAndUpdate(req.params.id, updateData, { new: true }).select('-password');
-    if (!updatedUser) {
-      return res.status(404).json({ message: 'User not found' });
+    // Check if user already exists
+    const existingUser = await User.findOne({ email });
+    if (existingUser) {
+      return res.status(400).json({ message: 'User already exists' });
     }
 
-    res.status(200).json({ status: 'success', data: updatedUser });
+    // Create user (password will be hashed automatically by schema)
+    const user = await User.create({ username, email, password });
+
+    // Generate token
+    const token = generateToken(user._id);
+
+    res.status(201).json({
+      status: 'success',
+      data: {
+        user: { id: user._id, username: user.username, email: user.email, role: user.role },
+        token,
+      },
+    });
   } catch (err) {
     next(err);
   }
 };
 
-// @desc    Delete a user
-// @route   DELETE /api/users/:id
-// @access  Private
-exports.deleteUser = async (req, res, next) => {
+// @desc    Login user
+// @route   POST /api/auth/login
+// @access  Public
+exports.loginUser = async (req, res, next) => {
   try {
-    const user = await User.findByIdAndDelete(req.params.id);
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+    const { email, password } = req.body;
+
+    // Validate input
+    if (!email || !password) {
+      return res.status(400).json({ message: 'Email and password are required' });
     }
-    res.status(200).json({ status: 'success', message: 'User deleted successfully' });
+
+    // Check if user exists
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.status(401).json({ message: 'Invalid credentials' });
+    }
+
+    // Compare password
+    const isMatch = await user.matchPassword(password);
+    if (!isMatch) {
+      return res.status(401).json({ message: 'Invalid credentials' });
+    }
+
+    // Generate token
+    const token = generateToken(user._id);
+
+    res.json({
+      status: 'success',
+      data: {
+        user: { id: user._id, username: user.username, email: user.email, role: user.role },
+        token,
+      },
+    });
   } catch (err) {
     next(err);
   }
